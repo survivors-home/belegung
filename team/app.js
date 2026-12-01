@@ -2557,17 +2557,19 @@ function mobSan(t){
 const mobMon = d => S_(D(d) - (wdOf(d)+6)%7);
 /* v109 Team-Seite: Warnung bei altem Datenstand, wenn der Stand älter als 4 h ist
    und ein geplanter Lauf (mit 30 Min Spielraum) danach hätte kommen müssen – nachts gilt der Stand von 19:17 als aktuell.
-   v139: Routine seit 06.11.2026 Mo–Fr 7:17, 11:17, 14:17, 16:17, 19:17; Samstag/Sonntag kein Lauf (vorher Warnung am Wochenende) */
+   v139: Routine seit 06.11.2026 Mo–Fr 7:17, 11:17, 14:17, 16:17, 19:17; Samstag/Sonntag kein Lauf (vorher Warnung am Wochenende)
+   v143 (Sebastian 01.12.2026): maßgeblich ist der Zeitpunkt des letzten Laufs (built), nicht der Stand der Datenkopie (created) –
+   ein Lauf ohne neue Daten ist kein Fehler; rot nur, wenn ein geplanter Lauf ausgefallen ist. Ohne built (Daten vor v143): created. */
 const RUNS = [[7,17],[11,17],[14,17],[16,17],[19,17]];
 function lastRunBefore(t){ for (let k = 0; k < 5; k++){ const d0 = new Date(t.getFullYear(), t.getMonth(), t.getDate() - k); if (d0.getDay() === 0 || d0.getDay() === 6) continue;
   for (let i = RUNS.length - 1; i >= 0; i--){ const r = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate(), RUNS[i][0], RUNS[i][1]); if (r <= t) return r; } } return null; }
 function teamStale(){
-  if (!TEAM || !window.__SHP_DATA || !window.__SHP_DATA.created) return false;
-  const c = new Date(window.__SHP_DATA.created), now = new Date(); if (isNaN(c)) return false;
+  const b = window.__SHP_DATA, ref = b && (b.built || b.created); if (!TEAM || !ref) return false;
+  const c = new Date(ref), now = new Date(); if (isNaN(c)) return false;
   const lr = lastRunBefore(new Date(now.getTime() - 30*60e3));
   return now - c > 4*3600e3 && !!lr && c < lr;
 }
-const staleBar = () => { UI.lastStale = teamStale(); return UI.lastStale ? `<div class="tstale" role="alert">⚠ Daten nicht aktuell · Stand ${esc(bkWhen(window.__SHP_DATA.created))}</div>` : ""; };
+const staleBar = () => { UI.lastStale = teamStale(); const b = window.__SHP_DATA || {}; return UI.lastStale ? `<div class="tstale" role="alert">⚠ Daten nicht aktuell · ${b.built ? "letzte Aktualisierung " + esc(bkWhen(b.built)) : "Stand " + esc(bkWhen(b.created))}</div>` : ""; };
 if (TEAM){
   let hid = 0;
   document.addEventListener("visibilitychange", () => { if (document.hidden) hid = Date.now(); else if (hid && Date.now() - hid >= 3600e3) location.reload(); else if (teamStale() !== UI.lastStale) render(); });
@@ -2591,7 +2593,7 @@ function viewMobil(){
     const tags = MB.mode === "tag" ? mobTags(d) : "";
     if (MON){
       const head = `<div class="mhead por mon">${staleBar()}<div class="mrow">${seg}<input class="in" type="month" id="mjump" value="${d.slice(0,7)}" aria-label="Monat wählen"><button class="btn sm" data-mtoday="1" aria-pressed="${mobIsToday(d)}">Heute</button></div><div class="mcal" id="mcal">${mobCal()}</div></div>`;
-      return head + `<div class="mlist">${mobMonList()}</div>` + `<div class="mfoot"><span class="hint">${TEAM && window.__SHP_DATA ? "Stand " + esc(bkWhen(window.__SHP_DATA.created)) + " · " : ""}Nur lesen · Termin antippen für Details · Kalenderblatt nach oben/unten wischen = nächster/voriger Monat · Tag im Kalender antippen = dorthin springen${TEAM ? ` · <a href="#" data-tlogout="1">Abmelden</a>` : ""}</span><button class="btn ghost sm mbig" data-mobon="0">Große Ansicht</button></div>`;
+      return head + `<div class="mlist">${mobMonList()}</div>` + `<div class="mfoot"><span class="hint">${TEAM && window.__SHP_DATA ? "Stand " + esc(bkWhen(window.__SHP_DATA.created)) + (window.__SHP_DATA.built && window.__SHP_DATA.built.slice(0, 16) > (window.__SHP_DATA.created || "").slice(0, 16) ? " (geprüft " + esc(bkWhen(window.__SHP_DATA.built)) + ")" : "") + " · " : ""}Nur lesen · Termin antippen für Details · Kalenderblatt nach oben/unten wischen = nächster/voriger Monat · Tag im Kalender antippen = dorthin springen${TEAM ? ` · <a href="#" data-tlogout="1">Abmelden</a>` : ""}</span><button class="btn ghost sm mbig" data-mobon="0">Große Ansicht</button></div>`;
     }
     const head = `<div class="mhead por">${staleBar()}<div class="mrow">${seg}<input class="in" type="date" id="mjump" value="${d}" aria-label="Datum wählen"><button class="btn sm" data-mtoday="1" aria-pressed="${mobIsToday(d)}">Heute</button></div><div class="mrow mnav">${navb}</div>${MB.mode === "tag" ? mobStrip(d) : ""}${tags ? `<div class="mtags">${tags}</div>` : ""}</div>`;
     return head + (MB.mode === "tag" ? mobDayV(d) : `<div class="wlist">${mobWeekAll()}</div>`) + `<div class="mfoot"><span class="hint">Nur lesen · Termin antippen für Details</span><button class="btn ghost sm mbig" data-mobon="0">Große Ansicht</button></div>`;
@@ -2912,7 +2914,13 @@ const CLEAN_DEF = [{wd:1, from:"09:00", to:"12:00"}, {wd:5, from:"09:00", to:"12
 const cleanCfg = () => { const v = (S.settings || {}).cleanSlots; const l = Array.isArray(v) ? v.filter(x => x && +x.wd >= 1 && +x.wd <= 6 && /^\d\d:\d\d$/.test(x.from || "") && /^\d\d:\d\d$/.test(x.to || "") && x.from < x.to) : null; return l && l.length ? l : CLEAN_DEF; };
 /* Gäste ohne Zwischenreinigung: kommt derselbe Gast direkt wieder (kein anderer Gast dazwischen), muss das DG nicht gereinigt werden (Sebastian 02.11.2026: Nadja) */
 const cleanSame = () => (Array.isArray((S.settings || {}).cleanSame) ? S.settings.cleanSame : []).map(n => String(n || "").trim()).filter(Boolean);
-const cleanKey = x => stayName(x).toLowerCase();
+/* v143 (Sebastian 01.12.2026): derselbe Gast mit oder ohne Nachnamen – „Nadja“ = „Nadja Will“, „Armin“ = „Armin Cardinal“.
+   Zwei Namen gelten als dieselbe Person, wenn der kürzere der Anfang des längeren ist (ganze Wörter, Groß-/Kleinschreibung egal);
+   „Nadja Will“ und „Nadja Müller“ bleiben verschiedene Personen. */
+const nameWords = n => String(n || "").toLowerCase().trim().split(/\s+/).filter(Boolean);
+const sameName = (a, b) => { const x = nameWords(a), y = nameWords(b); if (!x.length || !y.length) return false; const [k, l] = x.length <= y.length ? [x, y] : [y, x]; return k.every((w, i) => w === l[i]); };
+/* Gast steht (auch mit/ohne Nachnamen) auf der Liste „Gäste ohne Zwischenreinigung“ */
+const cleanKeep = x => cleanSame().some(n => sameName(n, stayName(x)));
 const workDay = d => wdOf(d) >= 1 && wdOf(d) <= 5 && !FEIER[d];
 const stayN = x => Math.min(4, Math.max(1, +x.persons || 1));
 const persTxt = n => n + (n === 1 ? " Person" : " Personen");
@@ -2942,12 +2950,12 @@ function cleanSlots(d0, d1){
 /* Aufgaben: DG bei Gastwechsel (Reinigen + Betten für die neue Belegung) bzw. nur Betten umstellen, wenn derselbe Gast ohne Zwischenreinigung mit anderer Personenzahl kommt;
    EG nach jeder Veranstaltung mit „Küchenreinigung“. Jede Aufgabe gehört zum ersten Einsatz im möglichen Zeitfenster; gibt es keinen, ist ein Sondereinsatz nötig. */
 function cleanPlan(d0, d1){
-  const from0 = S_(D(d0) - 90), to0 = S_(D(d1) + 90), slots = cleanSlots(from0, to0), special = [], same = cleanSame().map(n => n.toLowerCase());
+  const from0 = S_(D(d0) - 90), to0 = S_(D(d1) + 90), slots = cleanSlots(from0, to0), special = [];
   const place = (t, list) => { const sl = slots.find(s => !s.off && s.e > t.from && s.s < t.to && Math.min(s.e, t.to) - Math.max(s.s, t.from) >= 30); if (sl) sl[list].push(t); else special.push(t); };
   const st = stayList();
   st.forEach((a, i) => {
     const p = i ? st[i - 1] : null, [aS] = stayAbs(a), n = stayN(a), np = p ? stayN(p) : null;
-    const keep = p && cleanKey(p) === cleanKey(a) && same.includes(cleanKey(a));
+    const keep = p && cleanKeep(p) && cleanKeep(a) && sameName(stayName(p), stayName(a));
     const kind = !keep ? "dg" : np !== n ? "bett" : null; if (!kind) return;
     place({area:"DG", kind, from:p ? stayAbs(p)[1] : aS - 7*1440, to:aS, stay:a, prev:p, n, np}, "dg");
   });
@@ -3000,7 +3008,6 @@ function cleanCard(s, today, full){
 }
 /* Zeitleiste links (v126, Sebastian 02.11.2026): je Einsatz-Zeile der Zeitraum bis zum nächsten Einsatz; Balken = Gast im DG.
    Gäste ohne Zwischenreinigung (cleanSame, z. B. Nadja) mit Namen in Pink, alle anderen anonym „Gast“ in Grau. Beschriftungen nie überlappend (CSS max()). */
-const cleanKeep = x => cleanSame().some(n => n.toLowerCase() === cleanKey(x));
 const dShort = m => { const d = S_(Math.floor(m / 1440)); return (+d.slice(8, 10)) + "." + (+d.slice(5, 7)) + "."; };
 function cleanRail(a, ae, b, first){
   /* Zeit → Höhe (v131, Sebastian 03.11.2026): Der Punkt (12–24 px) steht für den Einsatz [a, ae]. Liegt eine An-/Abreise im Einsatz,
@@ -3073,7 +3080,7 @@ function viewCleanSet(){
   const rows = cfg.map((c, i) => `<tr><td>${WD[c.wd]}</td><td class="t">${esc(c.from)}–${esc(c.to)} Uhr</td><td><button class="btn ghost" data-cslotdel="${i}">Entfernen</button></td></tr>`).join("");
   const names = [...new Set(stayList().map(stayName).filter(n => n !== "Gast"))].sort((a, b) => a.localeCompare(b, "de"));
   const srows = same.map(n => `<tr><td><b>${esc(n)}</b></td><td><button class="btn ghost" data-csamedel="${esc(n)}">Entfernen</button></td></tr>`).join("");
-  const help = `<b>Reinigung</b><ul><li><b>Reinigungstermine</b>: regelmäßige Einsätze der Reinigungskräfte (Standard Mo und Fr 9–12 Uhr). Feiertag: Einsatz am Tag danach, sonst am Tag davor.</li><li><b>Gäste ohne Zwischenreinigung</b>: Kommt dieser Gast direkt wieder (kein anderer Gast dazwischen), wird das DG nicht gereinigt; bei anderer Personenzahl nur „Betten umstellen“. Name genau wie unter „Übernachtungen“.</li><li><b>Reinigungsseite</b>: eigene Seite für die Reinigungskräfte, eigenes Passwort, ohne Namen.</li></ul>`;
+  const help = `<b>Reinigung</b><ul><li><b>Reinigungstermine</b>: regelmäßige Einsätze der Reinigungskräfte (Standard Mo und Fr 9–12 Uhr). Feiertag: Einsatz am Tag danach, sonst am Tag davor.</li><li><b>Gäste ohne Zwischenreinigung</b>: Kommt dieser Gast direkt wieder (kein anderer Gast dazwischen), wird das DG nicht gereinigt; bei anderer Personenzahl nur „Betten umstellen“. Vorname genügt: „Nadja“ erkennt auch „Nadja Will“ (nicht aber „Nadja Müller“, wenn „Nadja Will“ eingetragen ist).</li><li><b>Reinigungsseite</b>: eigene Seite für die Reinigungskräfte, eigenes Passwort, ohne Namen.</li></ul>`;
   return `${setNav()}<div class="head"><h2>Reinigung ${qh(help)}</h2></div>
   <h3 class="sh">Reinigungstermine</h3>
   <form class="filters" id="cslotForm"><select class="in" id="csWd" aria-label="Wochentag">${opt([1,2,3,4,5,6].map(d => [String(d), WD[d]]), "1")}</select><input class="in" type="time" id="csFrom" value="09:00" step="900" required aria-label="von"><input class="in" type="time" id="csTo" value="12:00" step="900" required aria-label="bis"><button class="btn primary" type="submit">+ Termin</button>${own ? `<button class="btn ghost" type="button" data-cslotdef="1">Standard (Mo und Fr 9–12 Uhr)</button>` : ""}</form>
@@ -3134,16 +3141,18 @@ document.addEventListener("submit", async ev => {
     return saveSettings({cleanSame: cleanSame().concat([n]).sort((a, b) => a.localeCompare(b, "de"))}, "Gast eingetragen"); }
 });
 /* Reinigungsseite: Seitenkopf „Reinigungstermine ?“ + Stand der Daten (v127) */
-let CLEAN_AT = "";
+let CLEAN_AT = "", CLEAN_RUN = "";
+/* v143 (Sebastian 01.12.2026): „veraltet“ nur, wenn die Routine länger nicht gelaufen ist (built = Zeitpunkt des Laufs) –
+   nicht, weil sich die Daten nicht geändert haben (Stand = Zeitpunkt der Datenkopie) */
 function cleanHead(help){
-  const h = $("header.top h1"); if (!h) return; const old = CLEAN_AT && (Date.now() - new Date(CLEAN_AT).getTime()) / 36e5 > 72;
+  const h = $("header.top h1"); if (!h) return; const ref = CLEAN_RUN || CLEAN_AT, old = ref && (Date.now() - new Date(ref).getTime()) / 36e5 > 72;
   h.innerHTML = `<span class="ctitle">Reinigungstermine ${qh(help)}</span><small class="${old ? "cold" : ""}">${CLEAN_AT ? "Stand " + WD[wdOf(CLEAN_AT.slice(0, 10))] + " " + fmt(CLEAN_AT.slice(0, 10)) + " " + esc(CLEAN_AT.slice(11, 16)) + " Uhr" + (old ? " – veraltet, bitte bei uns melden" : "") : "kein Datenstand"} · <a href="#" data-tlogout="1">abmelden</a></small>`;
 }
 /* Reinigungsseite: nur diese Ansicht, ohne Reiter und Kopfzahlen */
 function cleanInit(){
   document.body.classList.add("clean"); document.title = "SH Reinigung";
   const t = window.__SHP_DATA || null; if (validBackup(t)) applyBackupLocal(t); else S.loaded = true;
-  CLEAN_AT = t && t.created ? t.created : "";
+  CLEAN_AT = t && t.created ? t.created : ""; CLEAN_RUN = t && t.built ? t.built : "";
   UI.view = "reinigung"; render();
 }
 /* ---------- Datenkopie für Website, Team- und Reinigungsseite (v136) ---------- */
