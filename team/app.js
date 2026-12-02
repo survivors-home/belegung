@@ -758,7 +758,12 @@ function viewWoche(o){
       z.lanes.forEach(r => { if (r === "__ci") ciZ += zh; else if (lanes[r]) lanes[r].push(zh); });
     }
     const openH = open.length ? `<div class="unsched"><span class="notes">Ohne Startzeit:</span>${open.map(e => `<button data-ev="${e.id}">${esc(evName(e))}</button>`).join("")}</div>` : "";
-    return {d, evs, tags, hours, ci: ci + ciZ, lanes, openH, hrs: DAYSPAN/60, hol: !!FEIER[d], fer: !!ferienOn(d)};
+    /* v144: Knopf „Jetzt“ – Zeitlinie (Anteil der Achse), nur in der Tagesansicht von heute, 10 Sekunden */
+    let nx = null;
+    if (ONE && UI.nowDay && d === todayStr() && UI.nowUntil > Date.now()){ const f = (UI.nowMin - DAY0) / DAYSPAN;
+      if (UI.nowMsg){ UI.nowMsg = false; if (f < 0 || f > 1) setTimeout(() => toast("Jetzt (" + m2t(UI.nowMin) + " Uhr) liegt außerhalb der Zeitachse (" + DAY0/60 + "–" + (DAY0 + DAYSPAN)/60 + " Uhr)"), 0); }
+      if (f >= 0 && f <= 1) nx = f; }
+    return {d, evs, tags, hours, ci: ci + ciZ, lanes, openH, hrs: DAYSPAN/60, hol: !!FEIER[d], fer: !!ferienOn(d), nx};
   });
   /* Raster: zwei Blöcke (Mo–Mi, Do–Sa), Raumnamen je Block einmal links */
   const dc = (x, extra) => `wc${x.hol?" hol":""}${x.fer?" fer":""}${extra?" "+extra:""}`;
@@ -768,13 +773,15 @@ function viewWoche(o){
     let html = `<div class="wl wh"></div>` + part.map(x => `<div class="${dc(x,"wh")}" data-wday="${x.d}"><div class="whd"><b${o.week ? ` data-mday="${x.d}" role="button" tabindex="0" title="Tagesansicht öffnen"` : ""}><span class="wdn">${WD[wdOf(x.d)]}</span> ${fmtY(x.d)}${o.week ? " ›" : ""}</b>${MOB ? "" : `<button class="btn add" data-new="${x.d}" title="Termin am ${fmtY(x.d)} anlegen" aria-label="Termin am ${fmtY(x.d)} anlegen">+ Termin</button>`}</div>${x.tags?`<div class="tags">${x.tags}</div>`:""}${x.openH}</div>`).join(gap("wh"));
     html += `<div class="wl wt"></div>` + part.map(x => `<div class="${dc(x,"wt")}"><div class="lane hrs">${x.hours.join("")}</div></div>`).join(gap("wt"));
     html += `<div class="wl">Check-in</div>` + part.map(x => `<div class="${dc(x)}"><div class="lane" style="--hrs:${x.hrs}">${x.ci}</div></div>`).join(gap(""));
-    let lastG = "";
-    LANES.filter(l => (l !== "Raum offen" || showOpen) && (!MOB || !["unterwegs","DG (Notfall)","online","Raum offen"].includes(l) || part.some(x => x.lanes[l].length))).forEach(l => { const g = grp(l), gs = g !== lastG ? " gs" : ""; lastG = g;
+    let lastG = "", nl = 0;
+    LANES.filter(l => (l !== "Raum offen" || showOpen) && (!MOB || !["unterwegs","DG (Notfall)","online","Raum offen"].includes(l) || part.some(x => x.lanes[l].length))).forEach(l => { const g = grp(l), gs = g !== lastG ? " gs" : ""; lastG = g; nl++;
       html += `<div class="wl g-${g}${gs}">${esc(LBL[l] || l)}</div>` + part.map(x => `<div class="${dc(x, "g-"+g+gs)}"><div class="lane" style="--hrs:${x.hrs}">${x.lanes[l].join("")}</div></div>`).join(gap("g-"+g+gs)); });
-    return `<div class="scroll"><div class="wgrid ${MOB ? (S.weeks[weekKey(part[0].d)] || "belebt") + " mob" : st}" style="grid-template-columns:var(--wlab) ${part.map(() => "minmax(0,1fr)").join(" var(--wgap) ")}">${html}</div></div>`;
+    const nw = part.length === 1 && part[0].nx != null ? part[0].nx : null; /* Jetzt-Linie über Stundenleiste, Check-in und alle Räume */
+    if (nw != null) html += `<div class="nowl" style="grid-column:2;grid-row:2 / span ${2 + nl};left:calc(1px + (100% - 2px) * ${nw.toFixed(4)});animation-delay:${Math.round(UI.nowUntil - Date.now() - 1000)}ms" aria-hidden="true"></div>`;
+    return `<div class="scroll"><div class="wgrid ${MOB ? (S.weeks[weekKey(part[0].d)] || "belebt") + " mob" : st}${nw != null ? " hasnow" : ""}" style="grid-template-columns:var(--wlab) ${part.map(() => "minmax(0,1fr)").join(" var(--wgap) ")}">${html}</div></div>`;
   };
   if (MOB) return o.week ? days.map(x => block([x])).join("") : block(days);
-  if (ONE) return `<div class="head"><div class="weeknav"><button class="btn" data-prback="1" title="Termin schließen und zurück zum ${UI.view0 === "liste" ? "Terminliste" : "Prüfbericht"}">← ${UI.view0 === "liste" ? "Terminliste" : "Prüfbericht"}</button><span class="kwl">${WD[wdOf(ONE)]} ${fmtY(ONE)} · KW ${isoWeek(ONE)[1]}</span><button class="btn" data-dayweek="1" title="Ganze Woche anzeigen">Ganze Woche</button>${qh("<b>Tagesansicht</b> (aus Prüfbericht oder Terminliste)<ul><li>Zeigt den Tag des Termins mit allen Belegungen und Konfliktstellen.</li><li>Ändert sich im Dialog das Datum, folgt die Ansicht dem neuen Tag.</li><li>Schließen oder Speichern führt zurück zum Prüfbericht bzw. zur Terminliste.</li><li>„Ganze Woche“ wechselt in die normale Wochenansicht.</li></ul>")}</div></div>${st === "ruhig" ? `<div class="wkbanner ruhig" role="note"><b>Ruhige Woche</b><span>So wenig Programm wie möglich.</span></div>` : st === "pause" ? `<div class="wkbanner pause" role="note"><b>Programmpause</b><span>Keine Veranstaltungen – nur feste Termine.</span></div>` : ""}${PREV ? `<div class="prevbar">Vorschau der Eingabe im Dialog rechts: <span class="pv-d">Entwurf</span> = neue Lage, <span class="pv-o">bisher</span> = gespeicherte Lage. Rot-weiß = Konflikt mit dem Entwurf.</div>` : ""}<div class="wblocks one">${block(days)}</div>${ALTD ? altListHtml(ALTD, ALTB) : ""}`;
+  if (ONE) return `<div class="head"><div class="weeknav">${UI.nowDay ? "" : `<button class="btn" data-prback="1" title="Termin schließen und zurück zum ${UI.view0 === "liste" ? "Terminliste" : "Prüfbericht"}">← ${UI.view0 === "liste" ? "Terminliste" : "Prüfbericht"}</button>`}<span class="kwl">${UI.nowDay && ONE === todayStr() ? "Heute · " : ""}${WD[wdOf(ONE)]} ${fmtY(ONE)} · KW ${isoWeek(ONE)[1]}</span><button class="btn" data-dayweek="1" title="Ganze Woche anzeigen">Ganze Woche</button>${UI.nowDay ? qh(NOW_HELP) : qh("<b>Tagesansicht</b> (aus Prüfbericht oder Terminliste)<ul><li>Zeigt den Tag des Termins mit allen Belegungen und Konfliktstellen.</li><li>Ändert sich im Dialog das Datum, folgt die Ansicht dem neuen Tag.</li><li>Schließen oder Speichern führt zurück zum Prüfbericht bzw. zur Terminliste.</li><li>„Ganze Woche“ wechselt in die normale Wochenansicht.</li></ul>")}</div></div>${st === "ruhig" ? `<div class="wkbanner ruhig" role="note"><b>Ruhige Woche</b><span>So wenig Programm wie möglich.</span></div>` : st === "pause" ? `<div class="wkbanner pause" role="note"><b>Programmpause</b><span>Keine Veranstaltungen – nur feste Termine.</span></div>` : ""}${PREV ? `<div class="prevbar">Vorschau der Eingabe im Dialog rechts: <span class="pv-d">Entwurf</span> = neue Lage, <span class="pv-o">bisher</span> = gespeicherte Lage. Rot-weiß = Konflikt mit dem Entwurf.</div>` : ""}<div class="wblocks one">${block(days)}</div>${ALTD ? altListHtml(ALTD, ALTB) : ""}`;
   return `<div class="head"><div class="weeknav"><button class="btn" data-wnav="-7" aria-label="Vorige Woche">←</button><button class="btn" data-wnav="7" aria-label="Nächste Woche">→</button><button class="btn" data-wtoday="1" aria-pressed="${mobMon(UI.week) === mobMon(todayStr())}" title="Zur aktuellen Woche">Heute</button><span class="kwl">KW ${w} · ${fmt(mon)}–${fmtY(S_(D(mon)+6))}</span><input class="in" type="date" id="wkjump" value="${UI.week}" aria-label="Woche wählen">${qh(`<div class="qcols"><div>${wkLegend()}</div><div>${legendThemes()}</div></div>`)}</div><div class="tools">${PREV && PREV.list.some(e => e.__draft) ? `<button class="btn ghost sm" data-alt="1" aria-pressed="${UI.altOff ? "false" : "true"}" title="Schraffur der möglichen Lagen für den geöffneten Termin ein-/ausblenden">${UI.altOff ? "Alternativen zeigen" : "Alternativen ausblenden"}</button>` : ""}<button class="wkst ${st}" data-wk="${y}-W${pad(w)}" title="Wochenstatus wechseln: belebt → ruhig → Pause">${stLab(st)}</button></div></div>${st === "ruhig" ? `<div class="wkbanner ruhig" role="note"><b>Ruhige Woche</b><span>So wenig Programm wie möglich: regulär nur Walk and Talk; Einzelberatungen und andere Veranstaltungen nur als Ausnahme.</span></div>` : st === "pause" ? `<div class="wkbanner pause" role="note"><b>Programmpause</b><span>Keine Veranstaltungen – nur feste Termine.</span></div>` : ""}${PREV ? `<div class="prevbar">Vorschau der Eingabe im Dialog rechts: <span class="pv-d">Entwurf</span> = neue Lage, <span class="pv-o">bisher</span> = gespeicherte Lage. Rot-weiß = Konflikt mit dem Entwurf.</div>` : ""}<div class="wblocks">${block(days.slice(0,3))}${block(days.slice(3))}</div>${ALTD ? altListHtml(ALTD, ALTB) : ""}`;
 }
 
@@ -1598,8 +1605,7 @@ let rq = 0;
 function render(){
   { const tip = document.getElementById("qtip"); if (tip) tip.hidden = true; const zp = document.getElementById("zpop"); if (zp) zp.hidden = true; } cancelAnimationFrame(rq); rq = requestAnimationFrame(() => {
   recompute(); renderKpis(); errBadge();
-  const curTab = isSetView(UI.view) ? "einstellungen" : UI.view;
-  document.querySelectorAll("#tabs button").forEach(b => { if (b.dataset.view === curTab) b.setAttribute("aria-current","page"); else b.removeAttribute("aria-current"); });
+  tabMark();
   document.body.classList.toggle("vjahr", UI.view === "jahr" && !UI.mob);
   if (UI.view === "woche" && !UI.dayOnly && UI.week){ try { localStorage.setItem("shp-week", UI.week); } catch(e){} }
   const y = window.scrollY;
@@ -1634,7 +1640,21 @@ function go(view){
   if (view === "einstellungen"){ let l = null; try { l = localStorage.getItem("shp-eset"); } catch(e){} view = isSetView(l) ? l : SET_VIEWS[0][0]; }
   if (isSetView(view)){ try { localStorage.setItem("shp-eset", view); } catch(e){} }
   if (view !== "uebernachtung"){ UI.stayBack = null; UI.stayEdit = null; }
-  UI.dayOnly = null; UI.view0 = null; if (view === "jahr") UI.yRestore = true; UI.view = view; try { localStorage.setItem("shp-view", view); } catch(e){} window.scrollTo(0,0); render(); }
+  UI.dayOnly = null; UI.view0 = null; UI.nowDay = false; if (view === "jahr") UI.yRestore = true; UI.view = view; try { localStorage.setItem("shp-view", view); } catch(e){} window.scrollTo(0,0); render(); }
+/* Aktiven Reiter markieren; „Jetzt“ statt „Woche“, solange die Tagesansicht von heute aus „Jetzt“ offen ist (v144) */
+function tabMark(){
+  const now = !!(UI.nowDay && UI.view === "woche" && UI.dayOnly && UI.dayOnly === todayStr()), cur = now ? "__now" : isSetView(UI.view) ? "einstellungen" : UI.view;
+  document.querySelectorAll("#tabs button").forEach(b => { if ((b.dataset.now ? "__now" : b.dataset.view) === cur) b.setAttribute("aria-current","page"); else b.removeAttribute("aria-current"); });
+}
+/* v144: Knopf „Jetzt“ – Tagesansicht von heute; rote Linie bei der Uhrzeit des Klicks, verschwindet nach 10 Sekunden (wird nicht nachgeführt) */
+const NOW_MS = 10000;
+const NOW_HELP = `<b>Jetzt</b> (Knopf links im Menü)<ul><li>Zeigt den heutigen Tag mit allen Belegungen – auch am Wochenende oder ohne Termine.</li><li>Rote gestrichelte Linie = Uhrzeit beim Klick. Sie verschwindet nach 10 Sekunden und wird nicht nachgeführt; erneuter Klick auf „Jetzt“ zeigt sie wieder.</li><li>Liegt die Uhrzeit außerhalb der Zeitachse des Tages, erscheint statt der Linie ein Hinweis.</li><li>Termin anklicken öffnet ihn rechts; nach dem Schließen bleibt die Ansicht auf heute.</li><li>„Ganze Woche“ wechselt in die normale Wochenansicht.</li></ul>`;
+function nowMin(){ const f = window.__FAKE_NOW; if (f) return t2m(f); const n = new Date(); return n.getHours() * 60 + n.getMinutes(); }
+function goNow(){ const d = todayStr();
+  UI.stayBack = null; UI.stayEdit = null; UI.view0 = null; UI.view = "woche"; UI.week = d; UI.dayOnly = d;
+  UI.nowDay = true; UI.nowMin = nowMin(); UI.nowUntil = Date.now() + NOW_MS; UI.nowMsg = true;
+  clearTimeout(UI.nowT); UI.nowT = setTimeout(() => document.querySelectorAll(".nowl").forEach(x => x.remove()), NOW_MS + 100);
+  window.scrollTo(0,0); render(); }
 
 /* ---------- Schreiben ---------- */
 async function put(col, id, data){
@@ -1800,9 +1820,11 @@ const WIDE = () => window.matchMedia("(min-width:1400px)").matches;
 function closeDrawer(saved, keep){ UI.altFrom = null;
   const had = !!PREV; PREV = null;
   const retY = UI.dayOnly && !keep && UI.view0 === "liste" ? UI.retY : null; UI.retY = null;
-  const fromPr = UI.dayOnly && !keep; if (fromPr){ UI.dayOnly = null; if (UI.view0) UI.view = UI.view0; UI.view0 = null; saved = false; }
+  const fromPr = UI.dayOnly && !keep && !UI.nowDay; if (fromPr){ UI.dayOnly = null; if (UI.view0) UI.view = UI.view0; UI.view0 = null; saved = false; }
   if (!saved){ if (UI.week0 != null && UI.week0 !== "") UI.week = UI.week0; if (UI.view0 != null) UI.view = UI.view0; }
-  UI.week0 = null; UI.view0 = null; if (had || fromPr) render();
+  UI.week0 = null; UI.view0 = null;
+  const nowBack = UI.nowDay && !keep && UI.dayOnly && UI.dayOnly !== todayStr(); if (nowBack){ UI.dayOnly = todayStr(); UI.week = todayStr(); } /* „Jetzt“: nach dem Dialog wieder heute */
+  if (had || fromPr || nowBack) render();
   document.body.classList.remove("dopen","dwide","dev","dref"); UI.drawer = null; UI.selEv = null; markSel(); $("#drawer").hidden = true; $("#scrim").hidden = true; $("#drawer").innerHTML = ""; if (retY != null) UI.restoreY = retY; }
 function shell(title, body, foot, tag){ return `<div class="dh${tag ? " dupd" : ""}"><h3>${tag ? `<span class="dupb">${esc(tag)}</span>` : ""}${esc(title)}</h3><button class="btn ghost" data-close="1" aria-label="Schließen">✕</button></div><div class="db">${body}</div><div class="df">${foot}</div>`; }
 function delBtn(){ return `<button type="button" class="btn danger" data-del="1">Löschen</button><button type="button" class="btn danger" data-delok="1" hidden>Wirklich löschen</button>`; }
@@ -1865,7 +1887,7 @@ function evForm(e){
    <label class="full">Notiz<textarea name="note" rows="3">${esc(e.note||"")}</textarea></label>
   </div></details>
   </form><div class="live" id="live"></div>`;
-  const foot = `<button class="btn primary" data-save="ev">Speichern</button>${e.id?`<button class="btn" data-dup="1">Duplizieren</button>`+delBtn():""}<button class="btn ghost" data-close="1">Abbrechen</button>`;
+  const foot = `<button class="btn primary" data-save="ev">Speichern</button>${e.id?`<button class="btn" data-dup="1">Duplizieren</button>`+delBtn():""}<button class="btn ghost" data-close="1">Abbrechen</button>${calBtn()}`;
   return shell(e.id || e.__dup ? evName(e) : "Neuer Termin", body, foot, e.__dup ? "Duplikat" : "");
 }
 function serForm(s){
@@ -1981,7 +2003,7 @@ function weekPreview(force){
   if (y !== y0 || w !== w0) UI.week = d.date;
   if (UI.dayOnly && UI.dayOnly !== d.date) UI.dayOnly = d.date;
   const sy = window.scrollY; $("#app").innerHTML = viewWoche(); window.scrollTo(0, sy); markSel();
-  document.querySelectorAll("#tabs button").forEach(b => { if (b.dataset.view === UI.view) b.setAttribute("aria-current","page"); else b.removeAttribute("aria-current"); });
+  tabMark();
 }
 function refreshLive(fromRender){
   const box = $("#live"); if (!box) return;
@@ -2039,6 +2061,35 @@ function inviteInfo(e){
   const q = {path:"/calendar/action/compose", rru:"addevent", subject, startdt:dt(s), enddt:dt(en), location:INV_LOC, body, to:to.join(",")};
   const url = "https://outlook.office.com/calendar/0/deeplink/compose?" + Object.entries(q).map(([k,v]) => k + "=" + encodeURIComponent(v)).join("&");
   return {url, to, miss};
+}
+/* v144: Kalendereintrag an eine Person aus dem Team (Outlook im Web, wie die Termineinladung bei Hybrid) */
+const CAL_PEOPLE = [["mike","Mike","mike.grumpelt@survivors-home.de"],["nadja","Nadja","nadja.will@survivors-home.de"],["sebastian","Sebastian","sebastian.roeder@survivors-home.de"],["kati","Kati","kati.burchart@survivors-home.de"]];
+const CAL_HELP = `<b>Kalendereintrag</b><ul><li>Öffnet in Outlook im Web eine neue Besprechung mit der gewählten Person als Teilnehmer: Betreff = Titel (bei Hybrid mit „(hybrid)“), Beginn bis Ende, Ort = Raum und Adresse, im Text Raum, Aufbau, Check-in, Referenten und Hybrid. In Outlook prüfen und „Senden“ klicken.</li><li>Verwendet die aktuellen Angaben im Dialog, auch wenn sie noch nicht gespeichert sind. Ganztägige Termine werden ganztägige Einträge.</li><li>Jeder Klick legt einen eigenen Termin im eigenen Outlook-Kalender an. Für mehrere Personen in einem Eintrag: einen Namen wählen und die weiteren in Outlook ergänzen.</li><li>Im Planer wird nichts gespeichert.</li></ul>`;
+function calBtn(){ return `<div class="calm">${qh(CAL_HELP)}<div class="calmenu" role="menu" aria-label="Kalendereintrag an" hidden>${CAL_PEOPLE.map(p => `<a role="menuitem" data-cal="${p[0]}" href="#" target="_blank" rel="noopener" title="${esc("Kalendereintrag an " + p[2])}">${esc(p[1])}</a>`).join("")}</div><button class="btn" type="button" data-calm="1" aria-haspopup="menu" aria-expanded="false" title="Termin als Kalendereintrag (Outlook im Web) an eine Person schicken">Kalendereintrag</button></div>`; }
+function calMenu(open){ const m = document.querySelector("#drawer .calmenu"), b = document.querySelector("#drawer [data-calm]"); if (!m) return; m.hidden = !open; if (b) b.setAttribute("aria-expanded", open ? "true" : "false"); }
+function calInfo(e, who){
+  const p = CAL_PEOPLE.find(x => x[0] === who); if (!p) return {err:"Unbekannte Person"};
+  if (!e || !e.date) return {err:"Für den Kalendereintrag das Datum eintragen."};
+  const all = !!e.allDay;
+  if (!all && !e.start) return {err:"Für den Kalendereintrag Beginn eintragen (oder ganztägig)."};
+  if (!all && !(+e.dur > 0)) return {err:"Für den Kalendereintrag die Dauer eintragen."};
+  const s = all ? 0 : t2m(e.start), en = s + (all ? 0 : +e.dur), off = berlinOff(e.date), dt = m => e.date + "T" + m2t(m) + ":00" + off;
+  const room = e.room || "", far = room === "online" || room === "unterwegs";
+  const location = !room ? INV_LOC : far ? room : room + " · " + INV_LOC;
+  const day = WD[wdOf(e.date)] + "., " + fmtY(e.date) + (all ? ", ganztägig" : ", " + e.start + "–" + m2t(en) + " Uhr");
+  const su = setupOf(e), refs = (e.refs || []).map(id => S.referents[id]).filter(Boolean).map(r => r.name).filter(Boolean);
+  const parts = ["Termin: " + day, "Raum: " + (room || "offen")];
+  if (!all && su > 0) parts.push("Aufbau ab " + m2t(s - su) + " Uhr");
+  if (arrives(e)) parts.push("Check-in ab " + m2t(s - CI_MIN) + " Uhr" + (checkinOf(e) === "durchgehend" ? " (durchgehend)" : ""));
+  parts.push("Referenten: " + (refs.length ? refs.join(", ") : "keine eingetragen"));
+  if (e.hybrid) parts.push("Hybrid: ja (Live-Übertragung)");
+  const body = parts.join(". ") + ". – Kalendereintrag aus dem Programmplaner von SURVIVORS HOME.";
+  const subject = evName(e) + (e.hybrid ? " (hybrid)" : "");
+  const nextDay = S_(D(e.date) + 1);
+  const q = all ? {path:"/calendar/action/compose", rru:"addevent", subject, allday:"true", startdt:e.date, enddt:nextDay, location, body, to:p[2]}
+                : {path:"/calendar/action/compose", rru:"addevent", subject, startdt:dt(s), enddt:dt(en), location, body, to:p[2]};
+  const url = "https://outlook.office.com/calendar/0/deeplink/compose?" + Object.entries(q).map(([k,v]) => k + "=" + encodeURIComponent(v)).join("&");
+  return {url, to:p[2], name:p[1]};
 }
 function applySeries(sid){
   const s = S.series[sid], f = $("#f"); if (!s || !f) return;
@@ -2337,7 +2388,14 @@ document.addEventListener("click", async ev => {
   { const a = ev.target.closest && ev.target.closest("[data-invite]");
     if (a){ const info = inviteInfo(draftEvent()); if (info.err){ ev.preventDefault(); toast(info.err); return; }
       a.href = info.url; if (info.miss.length) toast("Ohne E-Mail, bitte in Outlook ergänzen: " + info.miss.join(", ")); else if (!info.to.length) toast("Keine Referenten mit E-Mail – Teilnehmer in Outlook eintragen"); return; } }
-  const t = ev.target.closest("[data-sentyes],[data-sentno],[data-zone],[data-acc],[data-accg],[data-newround],[data-amode],[data-pfilt],[data-pmail],[data-pcopy],[data-psent],[data-pans],[data-pevs],[data-pparse],[data-papply],[data-psave],[data-rmail],[data-rcopy],[data-rsent],[data-rremind],[data-rans],[data-rhist],[data-aparse],[data-asave],[data-aapply],[data-delavail],[data-ydet],[data-sernav],[data-evnav],[data-openser],[data-back],[data-quick],[data-view],[data-wk],[data-goweek],[data-ev],[data-new],[data-wnav],[data-wtoday],[data-prback],[data-dayweek],[data-ytoday],[data-alt],[data-altgo],[data-altset],[data-altcopy],[data-bk],[data-ser],[data-newser],[data-ref],[data-newref],[data-close],[data-save],[data-del],[data-delok],[data-dup],[data-gen],[data-take],[data-csv],[data-delabs],[data-serf],[data-lpast],[data-ferdel],[data-ferdef],[data-fxdel],[data-setdef],[data-stay],[data-stayed],[data-staybk],[data-staypast],[data-staydel],[data-faired],[data-fairdel]");
+  /* v144: Kalendereintrag – Menü auf/zu, Person wählen öffnet Outlook im Web */
+  { const cm = ev.target.closest && ev.target.closest("[data-calm]"), m = document.querySelector("#drawer .calmenu");
+    if (cm){ calMenu(!!(m && m.hidden)); return; }
+    const a = ev.target.closest && ev.target.closest("[data-cal]");
+    if (a){ calMenu(false); const info = calInfo(draftEvent(), a.dataset.cal); if (info.err){ ev.preventDefault(); toast(info.err); return; }
+      a.href = info.url; toast("Outlook öffnet: Kalendereintrag an " + info.name + " – dort prüfen und „Senden“ klicken"); return; }
+    if (m && !m.hidden) calMenu(false); }
+  const t = ev.target.closest("[data-sentyes],[data-sentno],[data-zone],[data-acc],[data-accg],[data-newround],[data-amode],[data-pfilt],[data-pmail],[data-pcopy],[data-psent],[data-pans],[data-pevs],[data-pparse],[data-papply],[data-psave],[data-rmail],[data-rcopy],[data-rsent],[data-rremind],[data-rans],[data-rhist],[data-aparse],[data-asave],[data-aapply],[data-delavail],[data-ydet],[data-sernav],[data-evnav],[data-openser],[data-back],[data-quick],[data-view],[data-wk],[data-goweek],[data-ev],[data-new],[data-wnav],[data-wtoday],[data-now],[data-prback],[data-dayweek],[data-ytoday],[data-alt],[data-altgo],[data-altset],[data-altcopy],[data-bk],[data-ser],[data-newser],[data-ref],[data-newref],[data-close],[data-save],[data-del],[data-delok],[data-dup],[data-gen],[data-take],[data-csv],[data-delabs],[data-serf],[data-lpast],[data-ferdel],[data-ferdef],[data-fxdel],[data-setdef],[data-stay],[data-stayed],[data-staybk],[data-staypast],[data-staydel],[data-faired],[data-fairdel]");
   const guard = () => { if (UI.drawer && UI.dirty && !UI.dirtyOk){ UI.dirtyOk = true; clearTimeout(UI.dirtyT); UI.dirtyT = setTimeout(() => UI.dirtyOk = false, 4000); toast("Ungespeicherte Änderungen – zum Verwerfen erneut klicken"); return true; } return false; };
   if (!t) {
     if (UI.drawer && !ev.target.closest("#drawer") && !ev.target.closest("input,select,textarea,label,button,a,summary,.qh,#qtip") && !guard()) closeDrawer();
@@ -2377,6 +2435,7 @@ document.addEventListener("click", async ev => {
   if (ds.accg){ ev.stopPropagation(); const on = ds.on === "1", seen = new Set(), mem = []; JSON.parse(ds.accg).forEach(([id, t]) => accMembers(id, t).forEach(q => { const k = q.id + "|" + q.t; if (!seen.has(k)){ seen.add(k); mem.push(q); } })); await setAcc(mem, on); return; }
   if (ds.acc){ ev.stopPropagation(); const [id, ...rest] = JSON.parse(ds.acc); const on = ds.on === "1"; await setAcc(accMembers(id, rest[0]), on); const zp = $("#zpop"); if (zp) zp.hidden = true; return; }
   if (ds.view) return go(ds.view);
+  if (ds.now) return goNow();
   if (ds.serf){ UI.serFilter = ds.serf; return render(); }
   if (ds.lpast != null){ UI.lPast = ds.lpast === "1"; return render(); }
   if (ds.ydet != null){ UI.yOpen = null; UI.yearDetail = ds.ydet === "1"; try { localStorage.setItem("shp-ydet", ds.ydet); } catch(e){} return render(); }
@@ -2392,7 +2451,7 @@ document.addEventListener("click", async ev => {
   if (ds.goweek){ UI.week = ds.goweek; return go("woche"); }
   if (ds.wnav){ UI.week = S_(D(UI.week) + +ds.wnav); return render(); }
   if (ds.prback) return closeDrawer();
-  if (ds.dayweek){ UI.dayOnly = null; UI.view0 = null; return render(); }
+  if (ds.dayweek){ UI.dayOnly = null; UI.view0 = null; UI.nowDay = false; return render(); }
   if (ds.wtoday){ UI.week = todayStr(); return render(); }
   if (ds.ytoday) return yearToday();
   if (ds.alt){ UI.altOff = !UI.altOff; return render(); }
@@ -2537,7 +2596,7 @@ document.addEventListener("submit", async ev => {
     return saveSettings(p, "Einstellungen gespeichert");
   }
 });
-document.addEventListener("keydown", ev => { if (ev.key === "Escape"){ const sa = document.getElementById("sentask"); if (sa && !sa.hidden){ closeSentAsk(); return; } if (UI.drawer) closeDrawer(); } });
+document.addEventListener("keydown", ev => { if (ev.key === "Escape"){ const sa = document.getElementById("sentask"); if (sa && !sa.hidden){ closeSentAsk(); return; } { const cm = document.querySelector("#drawer .calmenu"); if (cm && !cm.hidden){ calMenu(false); return; } } if (UI.drawer) closeDrawer(); } });
 
 /* ---------- Mobile Leseansicht (Handy): Tag und Woche, ohne Bearbeitung, ohne personenbezogene Angaben ---------- */
 const MB = {mode:"tag", day:null};
