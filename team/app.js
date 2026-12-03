@@ -114,6 +114,8 @@ const fairList = () => Object.values(S.fairs || {}).filter(f => f && f.from).sor
 const fairsOn = d => fairList().filter(f => f.from <= d && d <= (f.to || f.from));
 const fairPer = f => fmt(f.from) + (f.to && f.to !== f.from ? "–" + fmtY(f.to) : (f.from ? f.from.slice(0,4) : ""));
 const todayStr = () => { if (window.__FAKE_TODAY) return window.__FAKE_TODAY; const d = new Date(); return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate()); };
+/* Zeitstempel in Ortszeit des Browsers (JJJJ-MM-TTThh:mm:ss). v145: gilt auch für Nachrichten und Runden (vorher UTC, siehe localTime) */
+const localIso = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,19); };
 function firstThu(y){ const j4 = D(y+"-01-04"); return j4 - ((new Date(j4*864e5).getUTCDay()+6)%7) + 3; }
 function isoWeek(s){ const n = D(s); const th = n - ((new Date(n*864e5).getUTCDay()+6)%7) + 3; const y = new Date(th*864e5).getUTCFullYear(); return [y, 1 + Math.round((th-firstThu(y))/7)]; }
 const weekKey = s => { const [y,w] = isoWeek(s); return y+"-W"+pad(w); };
@@ -1208,9 +1210,10 @@ function roundState(r, rd){
     return days >= NACHFASS_TAGE ? {k:"late", t:"nachfassen (seit " + days + " Tagen keine Antwort)", d:last.at} : {k:"sent", t:(last.channel === "Mail" ? "versendet" : last.channel === "Telefon" ? "angerufen" : "übergeben") + " – wartet", d:last.at}; }
   return {k:"open", t:"offen", d:""};
 }
+/* at = Ortszeit; localTime:true kennzeichnet Einträge ab v145 (ältere ausgehende Nachrichten standen in UTC, umgerechnet mit tools/ortszeit.py) */
 const fmtAt = at => at ? fmtY(at.slice(0,10)) + " " + at.slice(11,16) : "";
 async function logMsg(o){
-  const id = newId("msgs"); o.id = id; o.at = o.at || new Date().toISOString().slice(0,19); o.by = o.by || senderName();
+  const id = newId("msgs"); o.id = id; o.at = o.at || localIso(); o.localTime = true; o.by = o.by || senderName();
   if (o.text && o.text.length > 6000) { o.text = o.text.slice(0, 6000) + "\n[… gekürzt]"; }
   S.msgs = Object.assign({}, S.msgs || {}, {[id]: o});
   if (db){ try { await db.collection("msgs").doc(id).set(o); } catch(e){ toast("Verlauf nicht gespeichert"); } } else offTouch();
@@ -2137,7 +2140,6 @@ async function takeCands(){
 const BK_FORMAT = "survivors-home-programmplaner-backup", BK_COLS = ["events","series","referents","absences","rounds","msgs"];
 const BK_LBL = {events:"Termine", series:"Reihen", referents:"Referenten", absences:"Abwesenheiten", rounds:"Anfrage-Runden", msgs:"Nachrichten"};
 const FONT_URL = "https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Inter:wght@400;500;700&display=swap";
-const localIso = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,19); };
 const bkStamp = () => { const d = new Date(); return d.getFullYear() + "-" + pad(d.getMonth()+1) + "-" + pad(d.getDate()) + "_" + pad(d.getHours()) + pad(d.getMinutes()); };
 const bkWhen = s => s ? fmtY(s.slice(0,10)) + (s.length > 10 ? ", " + s.slice(11,16) + " Uhr" : "") : "–";
 const sortKeys = v => Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.keys(v).sort().reduce((o,k) => { if (v[k] !== undefined) o[k] = sortKeys(v[k]); return o; }, {}) : v;
@@ -2404,7 +2406,7 @@ document.addEventListener("click", async ev => {
   const ds = t.dataset;
   if (!t.closest("#drawer") && (ds.ev || ds.ser || ds.ref || ds.new != null || ds.newser || ds.newref) && guard()) return;
   if (ds.zone != null){ return zonePop(+ds.zone, t); }
-  if (ds.newround){ const id = newId("rounds"), ty = ds.newround, base = (ty === "term" ? "Terminabfrage " : "Verfügbarkeit ") + YEAR; const o = {id, type:ty, name:base + (Object.values(S.rounds||{}).some(x => rdType(x) === ty) ? " (" + todayStr().slice(5).split("-").reverse().join(".") + ")" : ""), created:new Date().toISOString().slice(0,19), by:senderName()};
+  if (ds.newround){ const id = newId("rounds"), ty = ds.newround, base = (ty === "term" ? "Terminabfrage " : "Verfügbarkeit ") + YEAR; const o = {id, type:ty, name:base + (Object.values(S.rounds||{}).some(x => rdType(x) === ty) ? " (" + todayStr().slice(5).split("-").reverse().join(".") + ")" : ""), created:localIso(), localTime:true, by:senderName()};
     if (await put("rounds", id, o) || !db){ S.rounds = Object.assign({}, S.rounds, {[id]:o}); UI.round = id; toast("Runde angelegt"); render(); } return; }
   if (ds.rmail || ds.rcopy || ds.rremind){ if (!senderName()) return toast("Bitte oben den Absender wählen");
     const r = S.referents[ds.rmail || ds.rcopy || ds.rremind]; const m = roundText(r, senderName(), S.rounds[UI.round], !!ds.rremind);
