@@ -2966,7 +2966,7 @@ document.addEventListener("click", ev => { const a = ev.target.closest("a.mnote"
     if (Math.abs(dx) > 70 && Math.abs(dy) < 50 && !($("#msheet") && !$("#msheet").hidden)) mobGo((dx < 0 ? 1 : -1) * (MB.mode === "tag" ? 1 : 7)); }, {passive:true});
 })();
 
-/* ---------- Reinigung (v125, Zeitleiste v126, Icons v127, Ausnahmen v135): Einsätze der Reinigungskräfte, Aufgaben DG/EG ---------- */
+/* ---------- Reinigung (v125, Zeitleiste v126, Icons v127, Ausnahmen v135, Veranstaltungen v146): Einsätze der Reinigungskräfte, Aufgaben DG/EG ---------- */
 /* Reinigungszeiten (Einstellungen → Reinigung, meta/settings.cleanSlots): Standard Mo und Fr 9–12 Uhr (Sebastian 02.11.2026).
    Fällt ein Einsatz auf einen Feiertag, wird er auf den Tag danach verlegt (Werktag ohne Feiertag), sonst auf den Tag davor. */
 const CLEAN = !!window.__SHP_CLEAN; /* CLEAN: Reinigungsseite auf GitHub (nur Ansicht „Reinigung“, Daten eingebettet, ohne Namen) */
@@ -3029,6 +3029,33 @@ function cleanPlan(d0, d1){
 }
 /* Gast im DG während des Einsatzes */
 const cleanOcc = s => stayList().map(x => ({x, ab:stayAbs(x)})).filter(q => q.ab[0] < s.e && s.s < q.ab[1]);
+/* Veranstaltungen während des Reinigungstermins (v146, Sebastian 11.12.2026): EG (Workshopraum, Atelier, Wohnzimmer, Küche/Esszimmer) bzw. DG;
+   Zeitraum = Veranstaltung + Ankunft der Gäste davor (Check-in, CI_MIN = 30 Min., wie arrives() im Planer); Aufbau, Nachlauf und Abbau zählen nicht
+   (Sebastian 11.12.2026, nach erstem Test mit Raumbelegung: Hybrid-Aufbau 5 Std. erzeugte unverständliche Einträge). Räume über occ() (auch Abschluss in anderem Raum), auf diesen Zeitraum gekürzt;
+   nur ab „zugesagt“ (Idee, Option, angefragt, abgesagt und Notizen nicht); Innenhof, unterwegs und online zählen nicht; kein fester Wochenplan.
+   Termine, deren Küchenreinigung schon im selben Reinigungstermin steht, nicht doppelt (Karten ohne Doppelungen, v129). */
+const CLEAN_ST = ["zugesagt","fix","in WP angelegt","veröffentlicht"];
+const CLEAN_EG = EG.filter(r => r !== "Innenhof");
+const cleanFloor = r => r === STAY_ROOM ? "DG" : CLEAN_EG.includes(r) ? "EG" : "";
+function cleanEvOv(s){
+  const out = [];
+  evList().filter(e => e.kind !== "notiz" && CLEAN_ST.includes(e.status) && Math.abs(D(e.date) - D(s.date)) <= 1).forEach(e => {
+    const sp = span(e); if (!sp) return; const b = D(e.date) * 1440, fl = {}, lo = b + sp.s - (arrives(e) ? CI_MIN : 0), hi = b + sp.e;
+    occ(e).forEach(([f0, t0, r]) => { const k = cleanFloor(r), f = Math.max(b + f0, lo), t = Math.min(b + t0, hi); if (!k || f >= t || !(f < s.e && s.s < t)) return;
+      const q = fl[k] || (fl[k] = {rooms:[], f, t}); if (!q.rooms.includes(r)) q.rooms.push(r); q.f = Math.min(q.f, f); q.t = Math.max(q.t, t); });
+    Object.entries(fl).forEach(([k, q]) => out.push({area:k, ev:e, rooms:q.rooms, f:q.f, t:q.t, s:b + sp.s, e:hi}));
+  });
+  return out.sort((x, y) => (x.area === y.area ? 0 : x.area === "EG" ? -1 : 1) || x.f - y.f || x.s - y.s);
+}
+const hm = m => m2t(((m % 1440) + 1440) % 1440);
+function cleanVaLine(o, s){
+  const e = o.ev, day = e.date !== s.date ? WD[wdOf(e.date)] + " " + fmt(e.date) + " " : "";
+  const tm = e.allDay ? "ganztägig" : hm(o.s) + "–" + hm(o.e);
+  const r = o.area === "EG" && CLEAN_EG.every(x => o.rooms.includes(x)) ? ["gesamtes EG"] : o.rooms.map(x => x === STAY_ROOM ? "Dachgeschoss" : x);
+  const rooms = r.length > 1 ? r.slice(0, -1).join(", ") + " und " + r[r.length - 1] : r[0];
+  /* knapp (Sebastian 11.12.2026): nur Zeit und Raum der Veranstaltung, ohne Ankunftszeit */
+  return `<li class="cl-va"><span class="ctag ${o.area.toLowerCase()}">${o.area}</span> <b>Veranstaltung <span class="nw">${day}${tm}</span></b>, ${esc(rooms)}</li>`;
+}
 const vmTag = x => x && x.status !== "gebucht" ? ` <span class="stb vm">vorgemerkt</span>` : "";
 /* Karten ohne Doppelungen (v129, Sebastian 02.11.2026): Bereich nur im Schild oben (in der Zeile nur bei DG und EG);
    Abreise nur, wenn sie in den Einsatz fällt („Apartment erst danach betreten“, als erste Angabe), sonst weggelassen; kein Schild „frei ab“. */
@@ -3061,10 +3088,11 @@ function cleanCard(s, today, full){
   /* Gast im Apartment während des Einsatzes – nur, wenn nicht schon in einer Aufgabe genannt */
   const occL = cleanOcc(s).filter(q => !done.has(q.x)).map(q => { const leave = inSlot(q.ab[1], s), arrive = inSlot(q.ab[0], s);
     return `<li class="cl-occ">${leave ? `${IC_OUT} ${m2t(q.ab[1] % 1440)} Abreise – Apartment erst danach betreten` : arrive ? `${IC_IN} ${m2t(q.ab[0] % 1440)} Anreise – Apartment bis dahin fertig` : `${BED} Apartment belegt${full ? " bis " + absTxt(q.ab[1]) : ""} – nicht betreten`}${vmTag(q.x)}</li>`; }).join("");
-  const lines = s.dg.map(t => cleanTaskLine(t, s, dg && eg, full)).join("") + s.eg.map(t => cleanTaskLine(t, s, dg && eg, full)).join("") + occL;
+  const egEv = new Set(s.eg.map(t => t.ev)), va = cleanEvOv(s).filter(o => !egEv.has(o.ev)); /* v146: Veranstaltungen während des Termins, zuerst */
+  const lines = va.map(o => cleanVaLine(o, s)).join("") + s.dg.map(t => cleanTaskLine(t, s, dg && eg, full)).join("") + s.eg.map(t => cleanTaskLine(t, s, dg && eg, full)).join("") + occL;
   const mv = s.man ? ` <span class="lv info">verschoben von ${esc(WD[wdOf(s.orig)])} ${fmt(s.orig)} ${esc(s.ofrom)}–${esc(s.oto)}</span>` : s.moved ? ` <span class="lv warn">verlegt: ${esc(WD[wdOf(s.orig)])} ${fmt(s.orig)} ist ${esc(s.moved)} – bitte absprechen</span>` : "";
   const act = ed ? `<div class="cact"><button class="btn sm" data-cex="${esc(s.key)}" data-op="edit">Verschieben</button><button class="btn sm" data-cex="${esc(s.key)}" data-op="off">Entfällt</button>${s.man ? `<button class="btn sm" data-cex="${esc(s.key)}" data-op="reset">Zurücksetzen</button>` : ""}</div>` : "";
-  return `<section class="ccard${s.date === today ? " today" : ""}${dg || eg ? "" : " idle"}"><h3><span>${dt} <small class="ctime">${s.from}–${s.to}${s.date === today ? " · heute" : ""}</small></span>${badge}</h3>${mv}
+  return `<section class="ccard${s.date === today ? " today" : ""}${dg || eg || va.length ? "" : " idle"}"><h3><span>${dt} <small class="ctime">${s.from}–${s.to}${s.date === today ? " · heute" : ""}</small></span>${badge}</h3>${mv}
     ${lines ? `<ul class="clist">${lines}</ul>` : ""}${act}</section>`;
 }
 /* Zeitleiste links (v126, Sebastian 02.11.2026): je Einsatz-Zeile der Zeitraum bis zum nächsten Einsatz; Balken = Gast im DG.
@@ -3123,8 +3151,8 @@ function viewReinigung(){
   const cfg = cleanCfg().slice().sort((a, b) => a.wd - b.wd || a.from.localeCompare(b.from)).map(c => WD[c.wd] + " " + c.from + "–" + c.to).join(", ");
   const stays = stayList().filter(x => x.to >= dp);
   const srow = x => `<tr class="${x.to < today ? "past" : ""}"><td class="t">${WD[wdOf(x.from)]} ${fmt(x.from)}<br><small>${esc(x.fromT || STAY_IN)} Uhr</small></td><td class="t">${WD[wdOf(x.to)]} ${fmt(x.to)}<br><small>${esc(x.toT || STAY_OUT)} Uhr</small></td><td class="t">${stayNights(x)}</td><td class="t">${stayN(x)}${vmTag(x) ? "<br>" + vmTag(x) : ""}</td></tr>`;
-  const help = `<b>Reinigung</b><ul><li>Reinigungstermine: ${esc(cfg)}${CLEAN ? "" : " (änderbar unter Einstellungen → Reinigung)"}. Feiertag: Einsatz am Tag danach, sonst am Tag davor.</li><li><b>DG</b>: bei Gastwechsel reinigen und Betten für die neue Belegung beziehen; ändert sich die Personenzahl, steht „Bettenwechsel“ dabei. Kommt ein Stammgast ohne Zwischenreinigung${CLEAN ? "" : " (Einstellungen → Reinigung)"} direkt wieder, entfällt die Reinigung; nur bei anderer Personenzahl „Betten umstellen“.</li><li><b>EG</b>: nach jeder Veranstaltung mit Haken „Küchenreinigung“.</li><li>Jede Aufgabe steht beim ersten Reinigungstermin nach der Abreise bzw. Veranstaltung. Liegt kein Termin vor der nächsten Anreise: „Sondereinsatz nötig“.</li><li><b>Symbole</b>: ${IC_IN} Anreise, ${IC_OUT} Abreise, ${BED} Betten, ${IC_P} je Person; Uhrzeit mit „erst danach betreten“: Abreise während des Reinigungstermins.</li><li><b>Datum und Uhrzeit</b> von An- und Abreise stehen in der Karte nur, wenn sie in den Reinigungstermin fallen – sonst zeigt die Zeitleiste links das Datum. Bei Küche/EG steht immer das Datum der Veranstaltung, die Uhrzeit nur, wenn sie in den Reinigungstermin fällt.</li><li><b>Zeitleiste links</b>: Balken = Gast im DG zwischen zwei Reinigungsterminen. Pink mit Namen: Gäste ohne Zwischenreinigung; grau: wechselnde Gäste (ohne Namen); gefüllt: gebucht, nur Rand: vorgemerkt.</li><li>„nach Bedarf“: keine besondere Aufgabe – EG oder DG nach Bedarf.</li>${CLEAN ? "" : "<li><b>Einzelne Termine</b>: an der Karte „Verschieben“ (Tag, Uhrzeit) oder „Entfällt“; Aufgaben wandern dann zum nächsten stattfindenden Termin. Zurücksetzen an der Karte oder unter Einstellungen → Reinigung.</li>"}<li>Vorgemerkte Übernachtungen sind noch nicht sicher.</li></ul>`;
-  const link = CLEAN ? "" : `<p class="notes">Diese Ansicht sehen die Reinigungskräfte unter <a href="${esc(CLEAN_URL)}" target="_blank" rel="noopener">${esc(CLEAN_URL.replace("https://", ""))}</a> (mit eigenem Passwort; Namen nur von Gästen ohne Zwischenreinigung; Aktualisierung mit der Routine).</p>`;
+  const help = `<b>Reinigung</b><ul><li>Reinigungstermine: ${esc(cfg)}${CLEAN ? "" : " (änderbar unter Einstellungen → Reinigung)"}. Feiertag: Einsatz am Tag danach, sonst am Tag davor.</li><li><b>DG</b>: bei Gastwechsel reinigen und Betten für die neue Belegung beziehen; ändert sich die Personenzahl, steht „Bettenwechsel“ dabei. Kommt ein Stammgast ohne Zwischenreinigung${CLEAN ? "" : " (Einstellungen → Reinigung)"} direkt wieder, entfällt die Reinigung; nur bei anderer Personenzahl „Betten umstellen“.</li><li><b>EG</b>: nach jeder Veranstaltung mit Haken „Küchenreinigung“.</li><li>Jede Aufgabe steht beim ersten Reinigungstermin nach der Abreise bzw. Veranstaltung. Liegt kein Termin vor der nächsten Anreise: „Sondereinsatz nötig“.</li><li><b>Symbole</b>: ${IC_IN} Anreise, ${IC_OUT} Abreise, ${BED} Betten, ${IC_P} je Person; Uhrzeit mit „erst danach betreten“: Abreise während des Reinigungstermins.</li><li><b>Datum und Uhrzeit</b> von An- und Abreise stehen in der Karte nur, wenn sie in den Reinigungstermin fallen – sonst zeigt die Zeitleiste links das Datum. Bei Küche/EG steht immer das Datum der Veranstaltung, die Uhrzeit nur, wenn sie in den Reinigungstermin fällt.</li><li><b>Zeitleiste links</b>: Balken = Gast im DG zwischen zwei Reinigungsterminen. Pink mit Namen: Gäste ohne Zwischenreinigung; grau: wechselnde Gäste (ohne Namen); gefüllt: gebucht, nur Rand: vorgemerkt.</li><li><b>Veranstaltung</b> (oben in der Karte): Während des Reinigungstermins ist ein Raum im EG (Workshopraum, Atelier, Wohnzimmer, Küche/Esszimmer) oder im DG belegt – mit Zeit und Raum der Veranstaltung. Sie steht auch dort, wenn nur die Ankunft der Gäste (30 Minuten vor Beginn) in den Reinigungstermin fällt. Aufbau und Nachlauf zählen nicht. Nur zugesagte und feste Termine; Innenhof und Termine außer Haus zählen nicht.</li><li>„nach Bedarf“: keine besondere Aufgabe – EG oder DG nach Bedarf.</li>${CLEAN ? "" : "<li><b>Einzelne Termine</b>: an der Karte „Verschieben“ (Tag, Uhrzeit) oder „Entfällt“; Aufgaben wandern dann zum nächsten stattfindenden Termin. Zurücksetzen an der Karte oder unter Einstellungen → Reinigung.</li>"}<li>Vorgemerkte Übernachtungen sind noch nicht sicher.</li></ul>`;
+  const link = CLEAN ? "" : `<p class="notes">Diese Ansicht sehen die Reinigungskräfte unter <a href="${esc(CLEAN_URL)}" target="_blank" rel="noopener">${esc(CLEAN_URL.replace("https://", ""))}</a> (mit eigenem Passwort; Namen nur von Gästen ohne Zwischenreinigung; Veranstaltungen nur mit Zeit und Raum, ohne Titel; Aktualisierung mit der Routine).</p>`;
   if (CLEAN) cleanHead(help);
   return `${CLEAN ? "" : `<div class="head"><h2>Reinigungstermine ${qh(help)}</h2><span class="notes">${esc(cfg)}</span></div>`}${link}
   ${sp}
@@ -3141,7 +3169,7 @@ function viewCleanSet(){
   const rows = cfg.map((c, i) => `<tr><td>${WD[c.wd]}</td><td class="t">${esc(c.from)}–${esc(c.to)} Uhr</td><td><button class="btn ghost" data-cslotdel="${i}">Entfernen</button></td></tr>`).join("");
   const names = [...new Set(stayList().map(stayName).filter(n => n !== "Gast"))].sort((a, b) => a.localeCompare(b, "de"));
   const srows = same.map(n => `<tr><td><b>${esc(n)}</b></td><td><button class="btn ghost" data-csamedel="${esc(n)}">Entfernen</button></td></tr>`).join("");
-  const help = `<b>Reinigung</b><ul><li><b>Reinigungstermine</b>: regelmäßige Einsätze der Reinigungskräfte (Standard Mo und Fr 9–12 Uhr). Feiertag: Einsatz am Tag danach, sonst am Tag davor.</li><li><b>Gäste ohne Zwischenreinigung</b>: Kommt dieser Gast direkt wieder (kein anderer Gast dazwischen), wird das DG nicht gereinigt; bei anderer Personenzahl nur „Betten umstellen“. Vorname genügt: „Nadja“ erkennt auch „Nadja Will“ (nicht aber „Nadja Müller“, wenn „Nadja Will“ eingetragen ist).</li><li><b>Reinigungsseite</b>: eigene Seite für die Reinigungskräfte, eigenes Passwort, ohne Namen.</li></ul>`;
+  const help = `<b>Reinigung</b><ul><li><b>Reinigungstermine</b>: regelmäßige Einsätze der Reinigungskräfte (Standard Mo und Fr 9–12 Uhr). Feiertag: Einsatz am Tag danach, sonst am Tag davor.</li><li><b>Gäste ohne Zwischenreinigung</b>: Kommt dieser Gast direkt wieder (kein anderer Gast dazwischen), wird das DG nicht gereinigt; bei anderer Personenzahl nur „Betten umstellen“. Vorname genügt: „Nadja“ erkennt auch „Nadja Will“ (nicht aber „Nadja Müller“, wenn „Nadja Will“ eingetragen ist).</li><li><b>Reinigungsseite</b>: eigene Seite für die Reinigungskräfte, eigenes Passwort, ohne Namen (außer Gästen ohne Zwischenreinigung), Veranstaltungen nur mit Zeit und Raum.</li></ul>`;
   return `${setNav()}<div class="head"><h2>Reinigung ${qh(help)}</h2></div>
   <h3 class="sh">Reinigungstermine</h3>
   <form class="filters" id="cslotForm"><select class="in" id="csWd" aria-label="Wochentag">${opt([1,2,3,4,5,6].map(d => [String(d), WD[d]]), "1")}</select><input class="in" type="time" id="csFrom" value="09:00" step="900" required aria-label="von"><input class="in" type="time" id="csTo" value="12:00" step="900" required aria-label="bis"><button class="btn primary" type="submit">+ Termin</button>${own ? `<button class="btn ghost" type="button" data-cslotdef="1">Standard (Mo und Fr 9–12 Uhr)</button>` : ""}</form>
@@ -3155,7 +3183,7 @@ function viewCleanSet(){
   <form class="filters" id="csameForm"><input class="in" id="csName" list="csNames" placeholder="Name wie unter Übernachtungen" required><datalist id="csNames">${names.map(n => `<option>${esc(n)}</option>`).join("")}</datalist><button class="btn primary" type="submit">+ Gast</button></form>
   ${same.length ? `<div class="scroll"><table class="list"><tbody>${srows}</tbody></table></div>` : `<div class="empty">Keine – nach jedem Gast wird das DG gereinigt.</div>`}
   <h3 class="sh">Reinigungsseite</h3>
-  <section class="bkc"><p>Seite für die Reinigungskräfte: <a href="${esc(CLEAN_URL)}" target="_blank" rel="noopener">${esc(CLEAN_URL.replace("https://", ""))}</a> – nur Reinigungstermine, Aufgaben und Belegung des DG (Zeiten, Personenzahl), keine Namen, keine Veranstaltungstitel. Aktualisierung mit der Routine.</p>
+  <section class="bkc"><p>Seite für die Reinigungskräfte: <a href="${esc(CLEAN_URL)}" target="_blank" rel="noopener">${esc(CLEAN_URL.replace("https://", ""))}</a> – nur Reinigungstermine, Aufgaben, Belegung des DG (Zeiten, Personenzahl) und Veranstaltungen während der Reinigung (Zeit, Raum); Namen nur von Gästen ohne Zwischenreinigung, keine Veranstaltungstitel. Aktualisierung mit der Routine.</p>
   <p>${S.cleanPass ? `<span class="lv info">Passwort gesetzt${S.cleanSet ? " am " + esc(bkWhen(S.cleanSet)) : ""}</span> <details style="display:inline-block"><summary class="notes">anzeigen</summary><code>${esc(S.cleanPass)}</code></details>` : `<span class="lv warn">noch kein Passwort – Reinigungsseite wird nicht erzeugt</span>`}</p>
   <p><input class="in" type="text" id="cleanPw" autocomplete="off" placeholder="neues Passwort (mind. 12 Zeichen)" style="width:100%;max-width:420px"></p><p><button class="btn primary" data-cleanpw="1">Passwort speichern</button></p>
   <p class="notes">Anderes Passwort als die Team-Seite wählen. Gilt ab der nächsten Aktualisierung. Lesbar für alle mit Zugriff auf diesen Planer.</p></section>`;

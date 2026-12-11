@@ -55,7 +55,8 @@ else console.log("Team-Seite: kein Team-Passwort gesetzt – unverändert.");
 /* v125 Reinigungsseite (externe Reinigungskräfte, Sebastian 02.11.2026): nur Übernachtungen im DG ohne Notizen;
    Namen durch Kürzel G1, G2 … ersetzt – außer Gästen ohne Zwischenreinigung (meta/settings.cleanSame, z. B. Nadja), deren Name
    in der Zeitleiste erscheint (v126, Sebastian 02.11.2026). Messen nicht,
-   von den Terminen nur die mit „Küchenreinigung“ und nur Datum, Zeit, Raum, Status – keine Titel, Reihen, Referenten. */
+   von den Terminen nur die mit „Küchenreinigung“ und nur Datum, Zeit, Raum, Status – keine Titel, Reihen, Referenten.
+   Ab v146 zusätzlich Termine im Haus ab „zugesagt“ (Zeit, Raum, Belegungsangaben), siehe unten. */
 /* v143 (Sebastian 01.12.2026): derselbe Gast mit oder ohne Nachnamen („Nadja“ = „Nadja Will“, „Armin“ = „Armin Cardinal“) – gleiche Regel wie
    im Planer (sameName in src/js/14a-reinigung.js): der kürzere Name ist der Anfang des längeren (ganze Wörter, Groß-/Kleinschreibung egal).
    Reinigungsseite: je Person nur der kürzeste Name (meist der Vorname); passen Namen unter einem Listeneintrag nicht zueinander
@@ -74,14 +75,30 @@ if (cleanPass){
   }
   names.forEach((n, i) => { if (!(n in ps)) ps[n] = "G" + (i + 1); });
   const cItems = {}; for (const [id, x] of Object.entries(items)){ const y = {}; ["from","fromT","to","toT","persons","status"].forEach(k => { if (x[k] != null) y[k] = x[k]; }); y.name = ps[nm(x)]; cItems["s" + (Object.keys(cItems).length + 1)] = y; }
-  const cEv = {}; for (const e of Object.values(events)){ if (!e.kitchenClean || !e.date) continue; const y = {}; ["date","start","dur","allDay","room","status","kind","kitchenClean"].forEach(k => { if (e[k] != null) y[k] = e[k]; }); cEv["k" + (Object.keys(cEv).length + 1)] = y; }
+  /* v146 (Sebastian 11.12.2026): Veranstaltungen während der Reinigung – zusätzlich alle Termine ab „zugesagt“ mit Raum im Haus (EG ohne Innenhof, DG),
+     nur Datum, Zeit, Raum, Status, Abschluss-Raum und „kein Check-in“ (gezählt wird Veranstaltung + 30 Min. Ankunft, ohne Aufbau/Nachlauf), Werte der Reihe
+     in den Termin übernommen (gleiche Regeln wie endPh/checkinOf im Planer, 02-regelpruefung.js) – keine Titel, Reihen, Referenten, Art, Notizen.
+     Vergangene nur 35 Tage zurück (Reinigungsseite zeigt 4 Wochen). Termine mit Küchenreinigung wie bisher alle. */
+  const OK_ST = ["zugesagt","fix","in WP angelegt","veröffentlicht"], HOUSE = ["Workshopraum","Atelier","Wohnzimmer","Küche/Esszimmer","DG (Notfall)"];
+  const inHouse = r => r === "Gesamtes EG" || String(r || "").split(" + ").some(x => HOUSE.includes(x));
+  const since = (d => { d.setDate(d.getDate() - 35); return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`; })(new Date(berlin));
+  const cEv = {}; for (const e of Object.values(events)){
+    if (!e.date) continue;
+    const ser = series[e.seriesId] || {}, endRoom = e.endRoom || ser.endRoom || "";
+    const va = e.kind !== "notiz" && OK_ST.includes(e.status) && e.date >= since && (inHouse(e.room) || inHouse(endRoom));
+    if (!e.kitchenClean && !va) continue;
+    const y = {}; ["date","start","dur","allDay","room","status"].concat(e.kitchenClean ? ["kind","kitchenClean"] : []).forEach(k => { if (e[k] != null) y[k] = e[k]; });
+    if (endRoom && +(e.endMin || ser.endMin)){ y.endRoom = endRoom; y.endMin = e.endMin || ser.endMin; }
+    if ((e.checkin || ser.checkin) === "keiner") y.checkin = "keiner";
+    cEv["k" + (Object.keys(cEv).length + 1)] = y; }
   const cSet = {};
-  ["cleanSlots","cleanEx","feierExtra"].forEach(k => { if (st[k] != null) cSet[k] = st[k]; }); /* cleanEx: einzelne Termine verschoben/entfällt (v135) */
+  ["cleanSlots","cleanEx","feierExtra","ci"].forEach(k => { if (st[k] != null) cSet[k] = st[k]; }); /* cleanEx: einzelne Termine verschoben/entfällt (v135); ci: Ankunft der Gäste vor Beginn (v146) */
   if (Array.isArray(st.cleanSame)) cSet.cleanSame = [...new Set(cSame)];
   const clean = {format:"survivors-home-programmplaner-backup", version:1, created, built, source:"clean",
     collections:{events:cEv, series:{}, referents:{}, absences:{}, rounds:{}, msgs:{}}, meta:{settings:cSet, stays:{items:cItems, fairs:{}}}};
   seal(cleanPass, clean, cleanOut);
-  console.log(`${cleanOut}: Reinigungsseite ${Object.keys(cItems).length} Übernachtungen, ${Object.keys(cEv).length} Termine mit Küchenreinigung, Stand ${created}`);
+  const nK = Object.values(cEv).filter(y => y.kitchenClean).length;
+  console.log(`${cleanOut}: Reinigungsseite ${Object.keys(cItems).length} Übernachtungen, ${nK} Termine mit Küchenreinigung, ${Object.keys(cEv).length - nK} weitere Termine im Haus (ohne Titel), Stand ${created}`);
 } else console.log("Reinigungsseite: kein Passwort gesetzt – unverändert.");
 
 
