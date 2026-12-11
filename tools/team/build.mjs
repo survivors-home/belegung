@@ -76,26 +76,23 @@ if (cleanPass){
   names.forEach((n, i) => { if (!(n in ps)) ps[n] = "G" + (i + 1); });
   const cItems = {}; for (const [id, x] of Object.entries(items)){ const y = {}; ["from","fromT","to","toT","persons","status"].forEach(k => { if (x[k] != null) y[k] = x[k]; }); y.name = ps[nm(x)]; cItems["s" + (Object.keys(cItems).length + 1)] = y; }
   /* v146 (Sebastian 11.12.2026): Veranstaltungen während der Reinigung – zusätzlich alle Termine ab „zugesagt“ mit Raum im Haus (EG ohne Innenhof, DG),
-     nur Datum, Zeit, Raum, Status und die Angaben zur Raumbelegung (Aufbau, Hybrid, Nachlauf, Abbau, Abschluss-Raum, „kein Check-in“), Werte der Reihe
-     in den Termin übernommen (gleiche Regeln wie setupOf/afterOf/teardownOf/endPh/checkinOf im Planer, 02-regelpruefung.js) – keine Titel, Reihen,
-     Referenten, Art, Notizen. Vergangene nur 35 Tage zurück (Reinigungsseite zeigt 4 Wochen). Termine mit Küchenreinigung wie bisher alle. */
+     nur Datum, Zeit, Raum, Status, Abschluss-Raum und „kein Check-in“ (gezählt wird Veranstaltung + 30 Min. Ankunft, ohne Aufbau/Nachlauf), Werte der Reihe
+     in den Termin übernommen (gleiche Regeln wie endPh/checkinOf im Planer, 02-regelpruefung.js) – keine Titel, Reihen, Referenten, Art, Notizen.
+     Vergangene nur 35 Tage zurück (Reinigungsseite zeigt 4 Wochen). Termine mit Küchenreinigung wie bisher alle. */
   const OK_ST = ["zugesagt","fix","in WP angelegt","veröffentlicht"], HOUSE = ["Workshopraum","Atelier","Wohnzimmer","Küche/Esszimmer","DG (Notfall)"];
   const inHouse = r => r === "Gesamtes EG" || String(r || "").split(" + ").some(x => HOUSE.includes(x));
-  const has = v => v != null && v !== "";
   const since = (d => { d.setDate(d.getDate() - 35); return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`; })(new Date(berlin));
   const cEv = {}; for (const e of Object.values(events)){
     if (!e.date) continue;
     const ser = series[e.seriesId] || {}, endRoom = e.endRoom || ser.endRoom || "";
     const va = e.kind !== "notiz" && OK_ST.includes(e.status) && e.date >= since && (inHouse(e.room) || inHouse(endRoom));
     if (!e.kitchenClean && !va) continue;
-    const y = {}; ["date","start","dur","allDay","room","status","hybrid"].concat(e.kitchenClean ? ["kind","kitchenClean"] : []).forEach(k => { if (e[k] != null) y[k] = e[k]; });
-    const setup = has(e.setup) ? e.setup : has(ser.setup) ? ser.setup : null, after = has(e.after) ? e.after : ser.after, teardown = has(e.teardown) ? e.teardown : ser.teardown;
-    if (setup != null) y.setup = setup; if (has(after)) y.after = after; if (has(teardown)) y.teardown = teardown;
+    const y = {}; ["date","start","dur","allDay","room","status"].concat(e.kitchenClean ? ["kind","kitchenClean"] : []).forEach(k => { if (e[k] != null) y[k] = e[k]; });
     if (endRoom && +(e.endMin || ser.endMin)){ y.endRoom = endRoom; y.endMin = e.endMin || ser.endMin; }
     if ((e.checkin || ser.checkin) === "keiner") y.checkin = "keiner";
     cEv["k" + (Object.keys(cEv).length + 1)] = y; }
   const cSet = {};
-  ["cleanSlots","cleanEx","feierExtra","ci","hybSetup"].forEach(k => { if (st[k] != null) cSet[k] = st[k]; }); /* cleanEx: einzelne Termine verschoben/entfällt (v135); ci, hybSetup: Check-in und Hybrid-Aufbau für die Raumbelegung (v146) */
+  ["cleanSlots","cleanEx","feierExtra","ci"].forEach(k => { if (st[k] != null) cSet[k] = st[k]; }); /* cleanEx: einzelne Termine verschoben/entfällt (v135); ci: Ankunft der Gäste vor Beginn (v146) */
   if (Array.isArray(st.cleanSame)) cSet.cleanSame = [...new Set(cSame)];
   const clean = {format:"survivors-home-programmplaner-backup", version:1, created, built, source:"clean",
     collections:{events:cEv, series:{}, referents:{}, absences:{}, rounds:{}, msgs:{}}, meta:{settings:cSet, stays:{items:cItems, fairs:{}}}};
